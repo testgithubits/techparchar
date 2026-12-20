@@ -1,0 +1,31 @@
+<?php
+require 'db.php';
+if(empty($_SESSION['uid']) || ($_SESSION['role']??'')!=='admin'){http_response_code(403);exit('Admin access required.');}
+$pages=['index'=>'Home','software'=>'Software','websites'=>'Websites','google'=>'Google SEO','social'=>'Social Media','election'=>'Election','retail'=>'Retail','hardware'=>'Hardware'];
+if(empty($_SESSION['seo_csrf']))$_SESSION['seo_csrf']=bin2hex(random_bytes(32));
+$error='';$success='';
+if($_SERVER['REQUEST_METHOD']==='POST'){
+ if(!hash_equals($_SESSION['seo_csrf'],$_POST['csrf']??'')){$error='Invalid form token.';}
+ elseif(isset($_POST['save_metadata'])){ /* Handled below */ }
+ elseif(isset($_POST['delete_id'])){
+  $stmt=$pdo->prepare('DELETE FROM seo_keywords WHERE id=?');$stmt->execute([(int)$_POST['delete_id']]);$success='Keyword deleted.';
+ }else{
+  $page=$_POST['page_slug']??'';$language=$_POST['language']??'';$keyword=trim($_POST['keyword']??'');
+  if(!isset($pages[$page])||!in_array($language,['en','hi'],true)||$keyword===''||mb_strlen($keyword)>190){$error='Select a valid page/language and enter a keyword up to 190 characters.';}
+  else{try{$stmt=$pdo->prepare('INSERT INTO seo_keywords(page_slug,language,keyword) VALUES(?,?,?)');$stmt->execute([$page,$language,$keyword]);$success='Keyword saved.';}catch(PDOException $e){$error='This keyword may already exist.';}}
+ }
+}
+if($_SERVER['REQUEST_METHOD']==='POST' && isset($_POST['save_metadata']) && hash_equals($_SESSION['seo_csrf'],$_POST['csrf']??'')){
+ $page=$_POST['page_slug']??'';$language=$_POST['language']??'';
+ $title=trim($_POST['seo_title']??'');$description=trim($_POST['seo_description']??'');
+ if(!isset($pages[$page])||!in_array($language,['en','hi'],true)||mb_strlen($title)>190||mb_strlen($description)>320){$error='Invalid SEO title or description.';}
+ else{
+  $colTitle='title_'.$language;$colDescription='description_'.$language;
+  $stmt=$pdo->prepare("INSERT INTO seo_metadata(page_slug,$colTitle,$colDescription) VALUES(?,?,?) ON DUPLICATE KEY UPDATE $colTitle=VALUES($colTitle),$colDescription=VALUES($colDescription)");
+  $stmt->execute([$page,$title,$description]);$success='SEO metadata saved.';
+ }
+}
+$metadata=$pdo->query('SELECT * FROM seo_metadata ORDER BY page_slug')->fetchAll();
+$items=$pdo->query('SELECT id,page_slug,language,keyword FROM seo_keywords ORDER BY page_slug,language,keyword')->fetchAll();
+function e($s){return htmlspecialchars((string)$s,ENT_QUOTES,'UTF-8');}
+?><!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>SEO Keyword Manager | Technology Parchar</title><link rel="stylesheet" href="style.css"><style>table{width:100%;border-collapse:collapse;background:white}td,th{padding:10px;border:1px solid #ddd;text-align:left;overflow-wrap:anywhere}@media(max-width:650px){table{display:block;overflow-x:auto}}</style><script src="config.js"></script><script src="app.js" defer></script></head><body><main class="wrap"><button type="button" data-lang="en">English</button> <button type="button" data-lang="hi">हिन्दी</button><h1 data-en="SEO Keyword Manager" data-hi="SEO कीवर्ड प्रबंधक">SEO Keyword Manager</h1><p><a href="dashboard.php">Dashboard</a> · <a href="seo-keywords.html">Public SEO List</a></p><p><?=e($error ?: $success)?></p><form method="post"><input type="hidden" name="csrf" value="<?=e($_SESSION['seo_csrf'])?>"><label data-en="Website Page" data-hi="वेबसाइट पेज">Website Page</label><select name="page_slug" required><?php foreach($pages as $slug=>$label):?><option value="<?=e($slug)?>"><?=e($label)?></option><?php endforeach;?></select><label data-en="Language" data-hi="भाषा">Language</label><select name="language"><option value="en">English</option><option value="hi">हिन्दी</option></select><label data-en="SEO Keyword" data-hi="SEO कीवर्ड">SEO Keyword</label><input name="keyword" maxlength="190" required><button class="button" type="submit" data-en="Add Keyword" data-hi="कीवर्ड जोड़ें">Add Keyword</button></form><section class="card"><h2 data-en="Edit SEO Titles & Descriptions" data-hi="SEO शीर्षक और विवरण संपादित करें">Edit SEO Titles & Descriptions</h2><form method="post"><input type="hidden" name="csrf" value="<?=e($_SESSION['seo_csrf'])?>"><input type="hidden" name="save_metadata" value="1"><label>Page / पेज</label><select name="page_slug"><?php foreach($pages as $slug=>$label):?><option value="<?=e($slug)?>"><?=e($label)?></option><?php endforeach;?></select><label>Language / भाषा</label><select name="language"><option value="en">English</option><option value="hi">हिन्दी</option></select><label>SEO Title / SEO शीर्षक (max 190)</label><input name="seo_title" maxlength="190"><label>Meta Description / मेटा विवरण (max 320)</label><textarea name="seo_description" maxlength="320"></textarea><button class="button" type="submit">Save SEO Metadata / सेव करें</button></form><h3>Saved Metadata / सहेजा गया विवरण</h3><table><tr><th>Page</th><th>English Title</th><th>Hindi Title</th><th>English Description</th><th>Hindi Description</th></tr><?php foreach($metadata as $m):?><tr><td><?=e($m['page_slug'])?></td><td><?=e($m['title_en'])?></td><td><?=e($m['title_hi'])?></td><td><?=e($m['description_en'])?></td><td><?=e($m['description_hi'])?></td></tr><?php endforeach;?></table></section><h2 data-en="Saved Keywords" data-hi="सहेजे गए कीवर्ड">Saved Keywords</h2><table><thead><tr><th>Page</th><th>Language</th><th>Keyword</th><th>Action</th></tr></thead><tbody><?php foreach($items as $item):?><tr><td><?=e($pages[$item['page_slug']]??$item['page_slug'])?></td><td><?=e($item['language'])?></td><td><?=e($item['keyword'])?></td><td><form method="post" onsubmit="return confirm('Delete this keyword?')"><input type="hidden" name="csrf" value="<?=e($_SESSION['seo_csrf'])?>"><input type="hidden" name="delete_id" value="<?=e($item['id'])?>"><button type="submit">Delete</button></form></td></tr><?php endforeach;?></tbody></table><p class="notice">Saved keywords are stored in MySQL. SEO titles and descriptions update automatically on the new .php public pages. Keyword entries remain a planning list; static .html files do not update automatically.</p></main></body></html>
